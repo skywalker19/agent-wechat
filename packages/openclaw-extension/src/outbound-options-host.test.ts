@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-test("pinned host tools list exposes message mentions and required queues retain validated options", { timeout: 45000 }, async (t) => {
+// The child loads the installed host SDK before exercising a fully synthetic queue.
+test("pinned host tools list exposes message mentions and required queues retain validated options", { timeout: 100000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "wechat-host-options-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const name of ["home", "state", "workspace"]) await mkdir(join(root, name), { mode: 0o700 });
@@ -20,7 +21,7 @@ test("pinned host tools list exposes message mentions and required queues retain
       OPENCLAW_CONFIG_PATH: join(root, "state/openclaw.json"),
       TZ: "UTC",
     },
-    timeout: 40000,
+    timeout: 90000,
     maxBuffer: 1024 * 1024,
   });
   const result = JSON.parse(await readFile(join(root, "result.json"), "utf8"));
