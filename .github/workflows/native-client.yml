@@ -92,9 +92,11 @@ jobs:
       rust: ${{ github.event_name != 'pull_request' || steps.filter.outputs.rust == 'true' }}
       ts_smoke: ${{ github.event_name == 'pull_request' && steps.filter.outputs.ts_smoke == 'true' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
         if: github.event_name == 'pull_request'
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         if: github.event_name == 'pull_request'
         id: filter
         with:
@@ -157,11 +159,13 @@ jobs:
       run:
         working-directory: packages/native-client-rust
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Identify native build dependencies
         id: cache-key
         run: python ../../scripts/ci/cache-key.py rust --github-output
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
         with:
           toolchain: 1.93.1
@@ -207,7 +211,7 @@ jobs:
       - name: Restore pinned image decoder runtime
         if: matrix.suite == 'test'
         id: ffmpeg-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/native-ffmpeg
           key: native-ffmpeg-${{ runner.arch }}-${{ env.FFMPEG_RELEASE }}-${{ env.FFMPEG_SHA256 }}-${{ env.FFPROBE_SHA256 }}
@@ -232,7 +236,7 @@ jobs:
             "$RUNNER_TEMP/native-ffmpeg/LICENSE" | sha256sum --check
       - name: Save pinned image decoder runtime
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.suite == 'test' && runner.arch == 'X64' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/native-ffmpeg
           key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
@@ -300,7 +304,7 @@ jobs:
       - name: Restore the audio fixture image
         if: matrix.suite == 'test' && runner.arch == 'X64'
         id: audio-fixture-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/audio-fixture-image.tar
           key: audio-fixture-${{ runner.arch }}-${{ hashFiles('packages/native-client-rust/crates/wechat-audio/tests/pulse/**') }}
@@ -321,7 +325,7 @@ jobs:
           echo "AUDIO_FIXTURE_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Save the audio fixture image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && matrix.suite == 'test' && runner.arch == 'X64' && steps.audio-fixture-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/audio-fixture-image.tar
           key: ${{ steps.audio-fixture-cache.outputs.cache-primary-key }}
@@ -335,7 +339,7 @@ jobs:
           cargo clippy --locked -p wechat-media --target wasm32-unknown-unknown -- -D warnings
           RUSTFLAGS='--cfg getrandom_backend="custom"' cargo clippy --locked -p wechat-protocol --no-default-features --features pure-rust-crypto --target wasm32-unknown-unknown -- -D warnings
       - if: matrix.suite == 'test'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - name: Exercise the real hub through the local upstream simulator
@@ -348,7 +352,7 @@ jobs:
       - if: matrix.suite == 'test'
         run: python3 scripts/smoke.py target/debug/wx
       - if: matrix.suite == 'test' && env.SIMULATOR_CHECKS == 'true' && (runner.arch == 'X64' || github.event_name != 'pull_request')
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - name: Install browser-client test dependencies
         if: matrix.suite == 'test' && env.SIMULATOR_CHECKS == 'true' && (runner.arch == 'X64' || github.event_name != 'pull_request')
         working-directory: .
@@ -382,11 +386,13 @@ jobs:
       run:
         working-directory: packages/native-client-rust
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Identify native build dependencies
         id: cache-key
         run: python ../../scripts/ci/cache-key.py rust --github-output
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
         with:
           toolchain: 1.93.1
@@ -402,7 +408,7 @@ jobs:
           packages: cmake
       - name: Restore pinned image decoder runtime
         id: ffmpeg-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/native-ffmpeg
           key: native-ffmpeg-${{ runner.arch }}-${{ env.FFMPEG_RELEASE }}-${{ env.FFMPEG_SHA256 }}-${{ env.FFPROBE_SHA256 }}
@@ -432,7 +438,7 @@ jobs:
           echo "$RUNNER_TEMP/native-ffmpeg/bin" >> "$GITHUB_PATH"
       - name: Build simulator, CLI and contract generator binaries
         run: cargo build --profile test --locked -p wx-native -p wechat-simulator -p wechat-api --bin wx --bin wx-dev --bin wx-calls-fixture --example generate_contracts
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - name: Exercise the real hub through the local upstream simulator
@@ -441,7 +447,7 @@ jobs:
         env:
           NATIVE_CONTRACTS_GENERATOR: ${{ github.workspace }}/packages/native-client-rust/target/debug/examples/generate_contracts
         run: bash ../../scripts/generate-types.sh --check
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - name: Install browser-client test dependencies
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @agent-wechat/client-ui... --filter @agent-wechat/agent-wechat...

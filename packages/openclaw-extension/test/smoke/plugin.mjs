@@ -8,7 +8,9 @@ import { dirname, join, relative, sep } from "node:path";
 export async function stagePluginRuntimeDependencies(root, plugin) {
   const manifestPath = join(root, "packages/openclaw-extension/package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  await stage(manifest.dependencies ?? {}, manifestPath, join(plugin, "node_modules"), new Set());
+  const dependencies = manifest.dependencies ?? {};
+  await stage(dependencies, manifestPath, join(plugin, "node_modules"), new Set());
+  return ["openclaw", ...Object.keys(dependencies)];
 }
 
 async function stage(dependencies, fromManifest, modules, ancestors) {

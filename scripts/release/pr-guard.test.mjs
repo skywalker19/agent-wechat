@@ -243,7 +243,7 @@ test("release.yml cancels superseded runs, guards against stale heads, and clean
   // Every push to main must start a successor run so skipping a stale SHA can never strand a changeset.
   assert.doesNotMatch(workflow, /^\s+paths(-ignore)?:/m);
   assert.match(workflow, /run: node scripts\/release\/pr-guard\.mjs check/);
-  assert.match(workflow, /id: changesets\n\s+if: steps\.head\.outputs\.current == 'true'\n\s+uses: changesets\/action@v1/);
+  assert.match(workflow, /id: changesets\n\s+if: steps\.head\.outputs\.current == 'true'\n\s+uses: changesets\/action@[a-f0-9]{40}\b/);
   assert.match(
     workflow,
     /if: steps\.head\.outputs\.current == 'true' && steps\.changesets\.outputs\.hasChangesets == 'false'\n\s+run: node scripts\/release\/pr-guard\.mjs cleanup/,

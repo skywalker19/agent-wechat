@@ -615,11 +615,17 @@ export async function connect(
     },
   };
 }
+declare const __NATIVE_HUB_PREVIEW__: boolean;
+
+export function previewBootstrapEnabled(): boolean {
+  return import.meta.env.DEV || (typeof __NATIVE_HUB_PREVIEW__ !== "undefined" && __NATIVE_HUB_PREVIEW__);
+}
+
 export async function bootstrap(suppliedKey?: string, selectedHub?: string): Promise<Connection | null> {
   const launchKey = new URLSearchParams(location.hash.slice(1)).get("dev");
   const key = suppliedKey ?? launchKey;
   if (launchKey) history.replaceState(null, "", location.pathname + location.search);
-  if (!import.meta.env.DEV) return null;
+  if (!previewBootstrapEnabled()) return null;
   let hub = selectedHub;
   try {
     hub ??= localStorage.getItem("agentwechat-preview-hub") ?? undefined;
@@ -654,7 +660,7 @@ export async function bootstrap(suppliedKey?: string, selectedHub?: string): Pro
 }
 export type PreviewHub = { id: string; name: string; endpoint: string };
 export async function previewHubs(): Promise<PreviewHub[]> {
-  if (!import.meta.env.DEV) return [];
+  if (!previewBootstrapEnabled()) return [];
   const response = await fetch("/__dev/connections", { cache: "no-store" });
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return [];
   const value = await response.json();

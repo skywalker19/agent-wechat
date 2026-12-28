@@ -342,14 +342,14 @@ try {
   await mkdir(join(temporary, "plugin/dist"), { recursive: true });
   await mkdir(join(temporary, "workspace"));
   for (const file of ["package.json", "openclaw.plugin.json"]) await copyFile(join(root, "packages/openclaw-extension", file), join(temporary, "plugin", file));
-  await stagePluginRuntimeDependencies(root, join(temporary, "plugin"));
+  const external = await stagePluginRuntimeDependencies(root, join(temporary, "plugin"));
   await build({
     entryPoints: [join(root, "packages/openclaw-extension/index.ts")],
     absWorkingDir: root,
     bundle: true,
     format: "esm",
     platform: "node",
-    external: ["openclaw", "ws"],
+    external,
     outfile: join(temporary, "plugin/dist/index.js"),
   });
   upstream.listen(0, "127.0.0.1");

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, truncate, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import undici from "undici";
 import {
   NATIVE_MAX_SOURCE_BYTES,
   NATIVE_MAX_VIDEO_SOURCE_BYTES,
@@ -231,10 +232,10 @@ test("remote image metadata selects the ordinary bound before staging bytes", as
   let cancelled = 0,
     uploads = 0;
   t.mock.method(
-    globalThis,
+    undici,
     "fetch",
     async () =>
-      new Response(
+      new undici.Response(
         new ReadableStream({
           cancel() {
             cancelled++;
@@ -257,9 +258,9 @@ test("remote image metadata selects the ordinary bound before staging bytes", as
 });
 test("remote ordinary files spool exact bytes for one upload and release the private source", async (t) => {
   t.mock.method(
-    globalThis,
+    undici,
     "fetch",
-    async () => new Response(bytes, { headers: { "content-type": "application/pdf", "content-length": String(bytes.length) } }),
+    async () => new undici.Response(bytes, { headers: { "content-type": "application/pdf", "content-length": String(bytes.length) } }),
   );
   let uploaded: Blob | undefined,
     uploads = 0,
@@ -324,7 +325,7 @@ test("voice sends accept Opus, CAF and AMR files and reject other names before d
 });
 test("remote voice uses the file name when the server labels audio generically", async (t) => {
   let declared = "application/octet-stream";
-  t.mock.method(globalThis, "fetch", async () => new Response(bytes, { headers: { "content-type": declared, "content-length": String(bytes.length) } }));
+  t.mock.method(undici, "fetch", async () => new undici.Response(bytes, { headers: { "content-type": declared, "content-length": String(bytes.length) } }));
   const staged: string[] = [],
     kinds: string[] = [];
   await sendAttachment(voiceClient(staged, kinds), account, "filehelper", "https://example.invalid/tts/speech.opus", true, "remote-opus");

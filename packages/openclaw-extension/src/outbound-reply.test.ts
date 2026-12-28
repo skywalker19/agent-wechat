@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createChannelMessageAdapterFromOutbound } from "openclaw/plugin-sdk/channel-outbound";
+import undici from "undici";
 import {
   NativeApiError,
   type MediaBatchResult,
@@ -583,14 +584,17 @@ test("voice replies quote directly and file replies quote accompanying text", as
   const submissions: PostedSendRecord[] = [];
   const typingCalls: Array<{ active: boolean; mode?: string }> = [];
 
+  t.mock.method(
+    undici,
+    "fetch",
+    async () =>
+      new undici.Response(Buffer.from("%PDF-1.4 remote"), {
+        headers: { "content-type": "application/pdf", "content-length": String(Buffer.byteLength("%PDF-1.4 remote")) },
+      }),
+  );
   t.mock.method(globalThis, "fetch", async (input: URL | string, init?: RequestInit) => {
     const url = input instanceof URL ? input : new URL(input);
     const path = url.pathname;
-    if (url.hostname === "example.invalid") {
-      return new Response(Buffer.from("%PDF-1.4 remote"), {
-        headers: { "content-type": "application/pdf", "content-length": String(Buffer.byteLength("%PDF-1.4 remote")) },
-      });
-    }
     if (path === "/v1/status") {
       return Response.json({
         version: {

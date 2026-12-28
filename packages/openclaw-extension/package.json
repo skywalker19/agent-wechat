@@ -9,7 +9,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "esbuild index.ts --bundle --format=esm --platform=node --outfile=dist/index.js --external:openclaw --external:ws",
+    "build": "esbuild index.ts --bundle --format=esm --platform=node --outfile=dist/index.js --external:ipaddr.js --external:openclaw --external:undici --external:ws",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types src/*.test.ts"
   },
@@ -1279,6 +1279,8 @@
     "directory": "packages/openclaw-extension"
   },
   "dependencies": {
-    "ws": "8.22.0"
+    "ipaddr.js": "2.5.0",
+    "undici": "8.14.1",
+    "ws": "8.23.4"
   }
 }

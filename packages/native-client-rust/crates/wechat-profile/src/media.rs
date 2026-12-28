@@ -1293,8 +1293,8 @@ fn attachment_xml(
                         return Err(ProfileError::InvalidMetadata);
                     }
                     let mut attrs = std::collections::BTreeMap::new();
-                    for a in e.attributes() {
-                        let a = a.map_err(|_| ProfileError::InvalidMetadata)?;
+                    for a in crate::xml_attributes::attributes(&e) {
+                        let a = a?;
                         let name = std::str::from_utf8(a.key.as_ref())
                             .map_err(|_| ProfileError::InvalidMetadata)?;
                         if [
@@ -1308,10 +1308,7 @@ fn attachment_xml(
                         ]
                         .contains(&name)
                         {
-                            let value = a
-                                .decode_and_unescape_value(r.decoder())
-                                .map_err(|_| ProfileError::InvalidMetadata)?
-                                .into_owned();
+                            let value = crate::xml_attributes::unescape(&a)?.into_owned();
                             if attrs.insert(name.to_string(), value).is_some() {
                                 return Err(ProfileError::InvalidMetadata);
                             }
@@ -1338,7 +1335,9 @@ fn attachment_xml(
             Ok(Event::Text(e)) => {
                 let path = stack.join("/");
                 if let Some(value) = out.leaves.get_mut(&path) {
-                    let text = e.xml_content().map_err(|_| ProfileError::InvalidMetadata)?;
+                    let text = e
+                        .xml11_content()
+                        .map_err(|_| ProfileError::InvalidMetadata)?;
                     value.push_str(
                         &quick_xml::escape::unescape(&text)
                             .map_err(|_| ProfileError::InvalidMetadata)?,

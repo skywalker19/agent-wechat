@@ -681,16 +681,6 @@ impl Store {
             Ok((intent, true))
         })
     }
-    pub fn send(&self, account: &str, id: &str) -> Result<SendIntent> {
-        self.control(account, |db| {
-            crate::retention::expired_if_missing(
-                db,
-                crate::retention::SEND_ID,
-                id,
-                read_send(db, account, id),
-            )
-        })
-    }
     pub fn queued_sends(&self, account: &str) -> Result<Vec<String>> {
         self.control(account, |db| {
             let mut q = db.prepare(

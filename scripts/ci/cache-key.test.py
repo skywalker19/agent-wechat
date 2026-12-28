@@ -249,14 +249,14 @@ class WorkflowCacheSharingTest(unittest.TestCase):
         portable = self.read_workflow("native-portable.yml")
         self.assertRegex(
             portable,
-            r"id:\s*native-executable\n\s+uses:\s*actions/cache/restore@v6",
+            r"id:\s*native-executable\n\s+uses:\s*actions/cache/restore@[0-9a-f]{40}(?=\s|$)",
         )
         self.assertRegex(
             portable,
             r"if:\s*runner\.os == 'Windows' && github\.event_name != 'pull_request'"
             r" && matrix\.target != 'aarch64-pc-windows-msvc'"
             r" && steps\.native-executable\.outputs\.cache-hit != 'true'\n"
-            r"\s+uses:\s*actions/cache/save@v6",
+            r"\s+uses:\s*actions/cache/save@[0-9a-f]{40}(?=\s|$)",
         )
 
         ui = self.read_workflow("ui-screenshots.yml")
@@ -267,14 +267,14 @@ class WorkflowCacheSharingTest(unittest.TestCase):
     def test_main_only_shared_caches_and_zero_release_only_cache_writes(self):
         native = self.read_workflow("native-client.yml")
         self.assertIn("workflow_dispatch:", native)
-        self.assertNotIn("actions/cache@v6", native)
+        self.assertNotRegex(native, r"uses:\s*actions/cache@")
         self.assertRegex(
             native,
             r"name:\s*Save the audio fixture image\n"
             r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
             r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
             r" && steps\.audio-fixture-cache\.outputs\.cache-hit != 'true'\n"
-            r"\s+uses:\s*actions/cache/save@v6",
+            r"\s+uses:\s*actions/cache/save@[0-9a-f]{40}(?=\s|$)",
         )
         self.assertRegex(
             native,
@@ -282,7 +282,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             r"\s+if:\s*github\.ref == 'refs/heads/main' && github\.event_name != 'pull_request'"
             r" && matrix\.suite == 'test' && runner\.arch == 'X64'"
             r" && steps\.ffmpeg-cache\.outputs\.cache-hit != 'true'\n"
-            r"\s+uses:\s*actions/cache/save@v6",
+            r"\s+uses:\s*actions/cache/save@[0-9a-f]{40}(?=\s|$)",
         )
         self.assertIn(
             "save: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'test' && runner.arch == 'X64' }}",
@@ -406,7 +406,7 @@ class WorkflowCacheSharingTest(unittest.TestCase):
             build_steps = data["jobs"]["build"]["steps"]
             self.assertTrue(
                 any(
-                    step.get("uses") == "dtolnay/rust-toolchain@stable"
+                    re.fullmatch(r"dtolnay/rust-toolchain@[0-9a-f]{40}", step.get("uses", ""))
                     and "clippy" in str(step.get("with", {}).get("components", ""))
                     for step in build_steps
                 )

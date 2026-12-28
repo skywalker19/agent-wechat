@@ -121,8 +121,8 @@ pub(crate) fn image_md5(xml: &str) -> Result<Option<String>> {
                     return Err(ProfileError::ResourceLimit);
                 }
                 if e.name().as_ref() == b"img" {
-                    for a in e.attributes() {
-                        let a = a.map_err(|_| ProfileError::InvalidMetadata)?;
+                    for a in crate::xml_attributes::attributes(&e) {
+                        let a = a?;
                         if a.key.as_ref() == b"md5" {
                             let s = std::str::from_utf8(a.value.as_ref())
                                 .map_err(|_| ProfileError::InvalidMetadata)?
@@ -642,6 +642,24 @@ impl ProfileReader {
 #[cfg(test)]
 mod codec_tests {
     use super::*;
+
+    #[test]
+    fn image_metadata_limits_attributes_per_tag() {
+        use crate::xml_attributes::MAX_ATTRIBUTES_PER_TAG;
+
+        // Handwritten synthetic image metadata with additional ignored fields.
+        let digest = "0123456789abcdef0123456789abcdef";
+        let mut tag = format!(r#"<img md5="{digest}""#);
+        for index in 1..MAX_ATTRIBUTES_PER_TAG {
+            tag.push_str(&format!(r#" field{index}="value""#));
+        }
+        assert_eq!(
+            image_md5(&format!("{tag}/>")).unwrap().as_deref(),
+            Some(digest)
+        );
+        tag.push_str(r#" extra="value"/>"#);
+        assert!(matches!(image_md5(&tag), Err(ProfileError::ResourceLimit)));
+    }
 
     #[test]
     fn legacy_jpeg_png_profile_dimension_limits_are_unchanged() {

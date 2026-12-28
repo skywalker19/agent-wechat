@@ -1,9 +1,10 @@
 // Explicit browser connection to an existing hub. Never starts/stops a daemon.
-import { readFile, writeFile, mkdir, lstat } from "node:fs/promises";
-import { resolve, dirname, join } from "node:path";
+import { constants, rmSync } from "node:fs";
+import { writeFile, mkdir, mkdtemp, lstat, open, realpath } from "node:fs/promises";
+import { resolve, dirname, join, basename, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createServer } from "vite";
+import { build, preview } from "vite";
 import { NativeWeChatClient, validateNativeBaseUrl } from "@agent-wechat/shared";
 
 const argument = (name) => {
@@ -11,19 +12,53 @@ const argument = (name) => {
   if (index < 0 || !process.argv[index + 1] || process.argv[index + 1].startsWith("--")) throw new Error(`Required: ${name}`);
   return process.argv[index + 1];
 };
-let vite;
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const workspace = await realpath(resolve(root, "../.."));
+
+function checkPrivateLocation(path) {
+  const inside = relative(workspace, path);
+  if (!inside || (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))) {
+    throw new Error("Keep preview credentials and state outside the repository");
+  }
+}
+
+async function privateLocation(path, allowMissing = false) {
+  checkPrivateLocation(path);
+  try {
+    const canonical = await realpath(path);
+    checkPrivateLocation(canonical);
+    return canonical;
+  } catch (error) {
+    if (!allowMissing || error.code !== "ENOENT") throw error;
+    return join(await privateLocation(dirname(path), true), basename(path));
+  }
+}
+
+async function privateText(path) {
+  const location = await privateLocation(path);
+  if (!(await lstat(path)).isFile()) throw new Error("Use an owner-only connection file");
+  const file = await open(location, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.mode & 0o077 || info.nlink !== 1 || info.size > 32768) throw new Error("Use an owner-only connection file");
+    return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+let vite, outputDirectory, stopping;
 async function stop() {
+  stopping = true;
   await vite?.close();
 }
 process.once("SIGINT", () => void stop());
 process.once("SIGTERM", () => void stop());
+process.once("exit", () => {
+  if (outputDirectory) rmSync(outputDirectory, { recursive: true, force: true });
+});
 try {
   const multiple = process.argv.includes("--connections-file");
-  const privateText = async (path) => {
-    const info = await lstat(path);
-    if (!info.isFile() || info.mode & 0o077 || info.size > 32768) throw new Error("Use an owner-only connection file");
-    return readFile(path, "utf8");
-  };
   const targets = multiple
     ? JSON.parse(await privateText(resolve(argument("--connections-file"))))
     : [{ id: "default", name: "Hub", server: argument("--server"), tokenFile: resolve(argument("--token-file")) }];
@@ -52,7 +87,7 @@ try {
   }
   const first = hubs.values().next().value;
   const account = process.argv.includes("--account") ? argument("--account") : null;
-  const state = resolve(argument("--state-dir"));
+  const state = await privateLocation(resolve(argument("--state-dir")), true);
   if (account !== null && !/^[a-zA-Z0-9_.-]{1,128}$/.test(account)) throw new Error("Invalid account ID");
   if (!multiple) {
     const status = await first.client.status();
@@ -61,6 +96,8 @@ try {
     if (account && !accounts.items.some((item) => item.id === account)) throw new Error("Account not available with this token");
   }
   await mkdir(state, { recursive: true, mode: 0o700 });
+  const stateInfo = await lstat(state);
+  if (!stateInfo.isDirectory() || stateInfo.mode & 0o077) throw new Error("Use an owner-only preview state directory");
   const secretFile = join(state, "ui-connect-secret");
   try {
     await writeFile(secretFile, randomBytes(32).toString("hex"), {
@@ -70,9 +107,7 @@ try {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const info = await lstat(secretFile);
-  if (!info.isFile() || info.mode & 0o077) throw new Error("Use an owner-only preview secret file");
-  const secret = (await readFile(secretFile, "utf8")).trim();
+  const secret = (await privateText(secretFile)).trim();
   if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error("Invalid preview secret");
   const equal = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
   let origin = process.env.CLIENT_UI_ORIGIN || undefined;
@@ -80,22 +115,26 @@ try {
   if (external && (external.protocol !== "https:" || external.username || external.password || external.pathname !== "/" || external.search || external.hash))
     throw new Error("CLIENT_UI_ORIGIN must be an HTTPS origin");
   if (external) origin = external.origin;
-  vite = await createServer({
-    root: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
-    cacheDir: join(state, "vite-cache"),
+  outputDirectory = await mkdtemp(join(state, "ui-build-"));
+  const bundle = {
+    root,
+    appType: "mpa",
     configFile: false,
-    server: {
+    envFile: false,
+    publicDir: false,
+    define: { __NATIVE_HUB_PREVIEW__: "true" },
+    build: { outDir: outputDirectory, sourcemap: false },
+  };
+  await build({ ...bundle, logLevel: "warn" });
+  if (stopping) throw new Error("Preview stopped before listening");
+  vite = await preview({
+    ...bundle,
+    preview: {
       host: "127.0.0.1",
       port: Number(process.env.CLIENT_UI_PORT ?? 5173),
       strictPort: true,
+      cors: false,
       allowedHosts: external ? [external.hostname] : [],
-      hmr: external
-        ? {
-            host: external.hostname,
-            protocol: "wss",
-            clientPort: Number(external.port || 443),
-          }
-        : undefined,
       proxy: {
         "/v1": { target: first.client.baseUrl.origin, changeOrigin: false, ws: true },
         ...Object.fromEntries(
@@ -114,7 +153,8 @@ try {
     plugins: [
       {
         name: "explicit-native-hub",
-        configureServer(server) {
+        configurePreviewServer(server) {
+          const matchesOrigin = (req) => origin && req.headers.host === new URL(origin).host && (!req.headers.origin || req.headers.origin === origin);
           const rejectUpgrade = (socket, status, text) => {
             try {
               socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -130,7 +170,10 @@ try {
               rejectUpgrade(socket, 404, "Not Found");
               return false;
             }
-            if (!path.startsWith("/v1") && !route) return true;
+            if (!path.startsWith("/v1") && !route) {
+              rejectUpgrade(socket, 404, "Not Found");
+              return false;
+            }
             const apiPath = route ? route[2] : path;
             if (!origin || req.headers.host !== new URL(origin).host || req.headers.origin !== origin) {
               rejectUpgrade(socket, 403, "Forbidden");
@@ -197,11 +240,7 @@ try {
                 .find((part) => part.startsWith("agentwechat-connect="))
                 ?.slice("agentwechat-connect=".length);
               const authorization = req.headers.authorization?.replace(/^Bearer /, "");
-              if (
-                req.headers.host !== new URL(origin).host ||
-                (req.headers.origin && req.headers.origin !== origin) ||
-                (!equal(authorization) && !equal(cookie))
-              ) {
+              if (!matchesOrigin(req) || (!equal(authorization) && !equal(cookie))) {
                 res.statusCode = 403;
                 return res.end("{}");
               }
@@ -237,7 +276,7 @@ try {
             }
             if (path.startsWith("/v1") || route) {
               const apiPath = route ? route[2] : path;
-              if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin)) {
+              if (!matchesOrigin(req)) {
                 res.statusCode = 401;
                 return res.end();
               }
@@ -303,6 +342,9 @@ try {
                 }
                 req.headers.authorization = `Bearer ${(route ? hubs.get(route[1]) : first).token}`;
               }
+            } else if (!matchesOrigin(req)) {
+              res.statusCode = 403;
+              return res.end();
             }
             next();
           });
@@ -310,8 +352,8 @@ try {
       },
     ],
   });
-  await vite.listen();
   origin ??= `http://127.0.0.1:${vite.httpServer.address().port}`;
+  if (stopping) await vite.close();
   console.log(
     `\nAgentWechat connected to an existing native hub\n${origin}/#dev=${secret}\n\nProfile management uses the existing connection key. Closing this launcher leaves the daemon running.\n`,
   );

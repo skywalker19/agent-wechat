@@ -295,6 +295,9 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Build the SDK the scenes use
         run: pnpm --filter "@agent-wechat/client-ui^..." build
+      - name: Check native preview bootstrap
+        if: matrix.shard == 1
+        run: node packages/client-ui/scripts/smoke/connect.mjs --browser
       - name: Capture the scenes
         run: |
           pnpm --filter @agent-wechat/client-ui scenes --shard=${{ matrix.shard }}/4

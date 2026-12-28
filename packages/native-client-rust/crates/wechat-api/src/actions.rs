@@ -1,4 +1,8 @@
 use super::*;
+use wechat_core::media_types::MediaJob;
+use wechat_error::codes;
+use wechat_store::JobKind;
+
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route(
@@ -15,6 +19,7 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/sends/by-idempotency-key",
             get(send_by_key),
         )
+        .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
         .api_route("/v1/accounts/{a}/sends/{id}/cancel", post(cancel_send))
         .api_route("/v1/accounts/{a}/threads/{id}", get(thread))
         .api_route("/v1/accounts/{a}/contacts/{id}", get(contact))
@@ -269,6 +274,36 @@ pub(super) struct SendKeyQuery {
     /// The `Idempotency-Key` the send was submitted with, up to 200 characters.
     key: String,
 }
+
+fn send_media_job(job: MediaJob) -> Result<MediaJob> {
+    anyhow::ensure!(
+        matches!(
+            JobKind::of(&job.kind),
+            Some(JobKind::Send | JobKind::SendBatch | JobKind::StickerSend)
+        ),
+        codes::NOT_FOUND
+    );
+    Ok(job)
+}
+
+async fn send_status(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    c.require(Some(&a), "send")?;
+    let core = app.core;
+    work(move || match core.store.send(&a, &id) {
+        Ok(send) => Ok(serde_json::to_value(send)?),
+        Err(error) if codes::NOT_FOUND.is(&error) => Ok(serde_json::to_value(send_media_job(
+            core.media(&a).job(&id)?,
+        )?)?),
+        Err(error) => Err(error),
+    })
+    .await
+    .map(Json)
+}
+
 async fn send_by_key(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -284,9 +319,11 @@ async fn send_by_key(
     }
     let core = app.core.clone();
     let key = q.key;
-    let value = super::work(move || match core.store.find_send_by_key(&a, &key)? {
+    let value = work(move || match core.store.find_send_by_key(&a, &key)? {
         Some(send) => Ok(serde_json::to_value(send)?),
-        None => Ok(serde_json::to_value(core.media(&a).job_by_key(&key)?)?),
+        None => Ok(serde_json::to_value(send_media_job(
+            core.media(&a).job_by_key(&key)?,
+        )?)?),
     })
     .await?;
     Ok(Json(value))
@@ -297,11 +334,18 @@ async fn cancel_send(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "send")?;
-    let result = match app.core.store.send(&a, &id) {
-        Ok(_) => serde_json::to_value(app.core.store.cancel_send(&a, &id)?),
-        Err(_) => serde_json::to_value(app.core.media(&a).cancel_job(&id)?),
-    };
-    Ok(Json(result.map_err(anyhow::Error::from)?))
+    let core = app.core;
+    work(move || match core.store.send(&a, &id) {
+        Ok(_) => Ok(serde_json::to_value(core.store.cancel_send(&a, &id)?)?),
+        Err(error) if codes::NOT_FOUND.is(&error) => {
+            let media = core.media(&a);
+            send_media_job(media.job(&id)?)?;
+            Ok(serde_json::to_value(media.cancel_job(&id)?)?)
+        }
+        Err(error) => Err(error),
+    })
+    .await
+    .map(Json)
 }
 async fn thread(
     State(app): State<App>,
