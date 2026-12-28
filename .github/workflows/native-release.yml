@@ -34,10 +34,11 @@ jobs:
       crate_publish: ${{ steps.crates.outputs.crate_publish }}
       crate_version: ${{ steps.crates.outputs.crate_version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - id: crates
@@ -57,8 +58,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       # Reserve the version while main still points at the version PR commit.
@@ -85,12 +88,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
-      - uses: pnpm/action-setup@v6
-      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         id: buildx
       - name: Require an unpublished CLI version and exact source tag
         env:
@@ -109,7 +114,7 @@ jobs:
       - run: pnpm --filter @agent-wechat/cli build
       - run: pnpm --filter @agent-wechat/agent-wechat... build
       - name: Build the native release executable
-        uses: docker/build-push-action@v7.4.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -129,11 +134,12 @@ jobs:
           NATIVE_RELEASE_BUILDER_IMAGE: native-release-builder:ci
           NATIVE_CI_ARTIFACT: true
       - run: node scripts/smoke/package.mjs artifacts/native
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-release-${{ matrix.target }}
           path: artifacts/native/*
           if-no-files-found: error
+  # Relative reusable workflow refs resolve to this caller's commit.
   portable-macos:
     needs: [plan, reserve-tag]
     permissions:
@@ -176,7 +182,9 @@ jobs:
       native_artifact_prefix: native-release
       # The jobs above that upload those artifacts: Linux, then Windows.
       native_artifact_jobs: build, portable-windows / build
-    secrets: inherit
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
   # Starts only after portable-macos finishes and frees its macOS runner slot so
   # the release cannot deadlock under macOS runner concurrency limits without
   # waiting on Windows ARM64/x64 portable legs.
@@ -194,7 +202,14 @@ jobs:
       run_format: false
       native_artifact_prefix: native-release
       native_artifact_jobs: portable-macos / build
-    secrets: inherit
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
   # Runs Linux ARM64 workspace tests alongside the release (PRs cover x64 lint
   # and tests). No publishing job waits for it.
   checks:
@@ -217,11 +232,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: native-release-*
           path: artifacts/fragments
@@ -229,7 +246,7 @@ jobs:
         run: |
           node --test scripts/release/merge.test.mjs
           node scripts/release/merge.mjs artifacts/native artifacts/fragments/native-release-*
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: desktop-release-*
           path: artifacts/desktop-fragments
@@ -242,7 +259,7 @@ jobs:
         run: |
           node scripts/release/policy.mjs --check-registry --github-output
           node scripts/release/notes.mjs --output artifacts/release-notes.md
-      - uses: actions/attest-build-provenance@v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             artifacts/native/*
@@ -288,7 +305,8 @@ jobs:
     uses: ./.github/workflows/rust-crates.yml
     with:
       version: ${{ needs.plan.outputs.crate_version }}
-    secrets: inherit
+    secrets:
+      CRATES_IO_BOOTSTRAP_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
 
   npm:
     name: Publish npm packages
@@ -300,9 +318,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
           cache: pnpm

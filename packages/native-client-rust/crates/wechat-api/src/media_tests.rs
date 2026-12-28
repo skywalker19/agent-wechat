@@ -166,6 +166,117 @@ fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
     (temp, core, app)
 }
 
+#[tokio::test]
+async fn send_routes_only_expose_sends_from_the_authorized_account() {
+    use wechat_store::{JobKind, JobState};
+
+    let (_dir, core, app) = setup();
+    core.store.create_account("two").unwrap();
+    let seed = |id: &str, key: &str, kind: JobKind| {
+        let kind = serde_json::to_value(kind).unwrap();
+        core.store
+            .create_media_job(
+                "one",
+                id,
+                key,
+                &"a".repeat(64),
+                kind.as_str().unwrap(),
+                &json!({}),
+                b"synthetic plan",
+            )
+            .unwrap();
+    };
+    seed("incoming", "send:fixture-incoming", JobKind::Download);
+    seed(
+        "saved-sticker",
+        "sticker:fixture-saved",
+        JobKind::StickerSaved,
+    );
+    seed("outgoing", "send:fixture-outgoing", JobKind::Send);
+
+    let send = token(&core, "send");
+    let media = token(&core, "media");
+    let read_send = "synthetic-read-send-token-fixture";
+    core.store
+        .issue_token(
+            "reader and sender",
+            &format!("{:x}", Sha256::digest(read_send)),
+            &["one".into()],
+            &["read".into(), "send".into()],
+            None,
+        )
+        .unwrap();
+
+    let routes = [
+        ("GET", "/v1/accounts/one/sends/incoming"),
+        ("POST", "/v1/accounts/one/sends/incoming/cancel"),
+        (
+            "GET",
+            "/v1/accounts/one/sends/by-idempotency-key?key=fixture-incoming",
+        ),
+        ("GET", "/v1/accounts/one/sends/saved-sticker"),
+        ("POST", "/v1/accounts/one/sends/saved-sticker/cancel"),
+    ];
+    for route in routes {
+        for account_token in [&*send, read_send, OWNER] {
+            assert_eq!(
+                request(&app, account_token, route, &[], None).await.status,
+                StatusCode::NOT_FOUND
+            );
+        }
+        assert_eq!(
+            request(&app, &media, route, &[], None).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        JobState::of(&core.store.media_job("one", "incoming").unwrap().state),
+        Some(JobState::Queued)
+    );
+    assert_eq!(
+        request(
+            &app,
+            &media,
+            ("POST", "/v1/accounts/one/media-jobs/incoming/cancel"),
+            &[],
+            None
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    for (method, suffix) in [("GET", ""), ("POST", "/cancel")] {
+        let other = format!("/v1/accounts/two/sends/outgoing{suffix}");
+        let own = format!("/v1/accounts/one/sends/outgoing{suffix}");
+        assert_eq!(
+            request(&app, &send, (method, &other), &[], None)
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            request(&app, OWNER, (method, &other), &[], None)
+                .await
+                .status,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            request(&app, &media, (method, &own), &[], None)
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            request(&app, &send, (method, &own), &[], None).await.status,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        JobState::of(&core.store.media_job("one", "outgoing").unwrap().state),
+        Some(JobState::Cancelled)
+    );
+}
+
 /// Give account `one` an empty official profile.
 fn profile(core: &Core) {
     let account = core.store.account("one").unwrap();

@@ -120,16 +120,22 @@ pnpm --filter @agent-wechat/client-ui connect \
   --state-dir /absolute/private/browser-preview
 ```
 
-Use an owner-only file containing the existing daemon connection key. The key stays
-in the launcher; the browser uses the private preview key. The launcher checks the
-native daemon identity before listening. `--account` optionally checks that a
+Keep the token file, preview state directory and any connection file outside
+the repository, with owner-only permissions. The launcher serves a freshly built
+UI from a separate directory. Restart it to pick up UI source changes. The
+daemon key stays in the launcher, and the browser uses the private preview key.
+For a single hub, the launcher checks the native daemon identity before
+listening. `--account` optionally checks that a
 starting account exists; it does not restrict profile management. Account creation,
 sign-in, sign-out and confirmed removal use the normal account API. The daemon's
 existing token checks still apply; no frontend role or special management mode is
 introduced. Token and daemon-management routes remain blocked by the proxy.
 
-The launcher accepts `CLIENT_UI_PORT` and HTTPS `CLIENT_UI_ORIGIN`. Keep the printed
-fragment link private. Closing the launcher leaves the external daemon running.
+The launcher listens on loopback. It accepts `CLIENT_UI_PORT` and an optional
+HTTPS `CLIENT_UI_ORIGIN` for a reverse proxy. Preserve that origin's Host header
+and require authentication or private network access at the proxy for every
+request and WebSocket upgrade. Keep the printed fragment link private. Closing
+the launcher leaves the external daemon running.
 `node packages/client-ui/scripts/smoke/connect.mjs` checks the proxy with a local HTTP fixture.
 
 For several hubs, use `--connections-file /absolute/private/connections.json`

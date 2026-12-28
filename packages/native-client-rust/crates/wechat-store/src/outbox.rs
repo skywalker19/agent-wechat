@@ -8,6 +8,28 @@ pub(super) fn event(tx: &rusqlite::Transaction<'_>, intent: &SendIntent) -> Resu
     Ok(())
 }
 impl Store {
+    pub fn send(&self, account: &str, id: &str) -> Result<SendIntent> {
+        self.control(account, |db| {
+            let result = crate::retention::expired_if_missing(
+                db,
+                crate::retention::SEND_ID,
+                id,
+                read_send(db, account, id),
+            );
+            match result {
+                Err(error)
+                    if matches!(
+                        error.downcast_ref::<rusqlite::Error>(),
+                        Some(rusqlite::Error::QueryReturnedNoRows)
+                    ) =>
+                {
+                    bail!(codes::NOT_FOUND)
+                }
+                other => other,
+            }
+        })
+    }
+
     /// Mark a send as refused by WeChat and keep the code WeChat gave.
     pub fn reject_send(&self, account: &str, id: &str, service_code: i32) -> Result<SendIntent> {
         self.control(account, |db| {

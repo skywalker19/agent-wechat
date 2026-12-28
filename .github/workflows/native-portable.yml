@@ -88,11 +88,13 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Identify native build dependencies
         id: cache-key
         run: python scripts/ci/cache-key.py rust --github-output
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
         with:
           toolchain: 1.93.1
@@ -137,11 +139,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Identify installed and native build dependencies
         id: cache-key
         run: python scripts/ci/cache-key.py all --github-output
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
         with:
           toolchain: 1.93.1
@@ -161,7 +165,7 @@ jobs:
       - name: Restore an executable built from identical Windows inputs
         if: runner.os == 'Windows'
         id: native-executable
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
           # No fallback keys: all native inputs and the build driver must match.
@@ -191,15 +195,15 @@ jobs:
         run: python scripts/ci/build.py start ${{ matrix.target }}
       # Dependency setup is independent of Cargo and can overlap compilation.
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       # PRs and release-only Windows ARM64 read without saving duplicate copies.
       - name: Restore node_modules cache
         if: (github.event_name == 'pull_request' || matrix.target == 'aarch64-pc-windows-msvc') && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             node_modules
@@ -211,7 +215,7 @@ jobs:
             portable-pnpm-${{ runner.os }}-${{ runner.arch }}-v24.
       - name: Restore and save node_modules cache
         if: github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && (runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false')
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             node_modules
@@ -301,7 +305,7 @@ jobs:
           WX_BINARY: packages/native-client-rust/target/${{ matrix.target }}/release/${{ runner.os == 'Windows' && 'wx.exe' || 'wx' }}
         run: node scripts/smoke/simulator.mjs
       - if: runner.os == 'Windows' || toJSON(inputs.macos_release) != 'false'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-${{ matrix.target }}
           path: artifacts/native/*
@@ -322,7 +326,7 @@ jobs:
           }
       - name: Save the built Windows executable
         if: runner.os == 'Windows' && github.event_name != 'pull_request' && matrix.target != 'aarch64-pc-windows-msvc' && steps.native-executable.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: packages/native-client-rust/target/${{ matrix.target }}/release/wx.exe
           key: ${{ steps.native-executable.outputs.cache-primary-key }}
@@ -342,11 +346,13 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       TARGET: x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Identify native build dependencies
         id: cache-key
         run: python scripts/ci/cache-key.py rust --github-output
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         id: rust
         with:
           toolchain: 1.93.1
@@ -396,7 +402,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Setup Node.js for simulator verification
         if: inputs.simulator_checks && inputs.windows_simulator
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .node-version
       - name: Wait for this run's Windows release CLI build
@@ -408,7 +414,7 @@ jobs:
         run: node scripts/ci/wait-artifact.mjs "${{ inputs.artifact_prefix || 'native-validation' }}-$($env:TARGET)" --target $env:TARGET --job "$env:CLI_JOBS"
       - name: Download the Windows CLI already built and validated in this run
         if: inputs.simulator_checks && inputs.windows_simulator
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.artifact_prefix || 'native-validation' }}-x86_64-pc-windows-msvc
           path: ${{ runner.temp }}/native-cli-artifact

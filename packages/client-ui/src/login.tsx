@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { NativeOperation } from "@agent-wechat/shared";
-import { bootstrap, connect, control, previewHubs, simulatorClock, type Connection, type PreviewHub } from "./connection.ts";
+import { bootstrap, connect, control, previewBootstrapEnabled, previewHubs, simulatorClock, type Connection, type PreviewHub } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
 import { openWhenFree, waitForSignIn, type LoginStrategyChoice, type OpenedLogin } from "./login-attempt.ts";
 import { pause, readableError } from "./session.ts";
@@ -40,7 +40,7 @@ export function ConnectionForm({
     setBusy(true);
     setError("");
     try {
-      const remembered = import.meta.env.DEV && new URL(endpoint).origin === location.origin ? await bootstrap(token) : null;
+      const remembered = previewBootstrapEnabled() && new URL(endpoint).origin === location.origin ? await bootstrap(token) : null;
       const connection = remembered ?? (await connect(endpoint, token));
       setToken("");
       onConnect(connection);

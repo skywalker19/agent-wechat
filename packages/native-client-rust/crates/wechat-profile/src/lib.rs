@@ -39,6 +39,7 @@
 //! proves its existence. Unrecognized layouts remain unsupported for writes.
 // API naming policy for future changes is recorded in this crate's AGENTS.md.
 mod big_xml;
+mod xml_attributes;
 pub use big_xml::*;
 mod compression;
 pub use compression::compressed_profile_field;

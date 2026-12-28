@@ -16,6 +16,7 @@ import {
   type QuoteSendReference,
 } from "@agent-wechat/shared";
 import { nativeOutboundDelivery, submitNativeText, type NativeOutboundDelivery } from "./native-send.ts";
+import { withPublicAttachment } from "./outbound-http.ts";
 import type { ResolvedWeChatAccount } from "./types.ts";
 
 const terminalJobs = new Set(["accepted", "completed", "succeeded", "available", "failed", "partial", "cancelled", "expired", "needs_review"]);
@@ -292,48 +293,50 @@ async function stageNativeOutboundSource(
   try {
     let blob: Blob;
     if (!local) {
-      const response = await fetch(mediaUrl, { redirect: "error", signal: AbortSignal.timeout(60 * 60000) });
-      if (!response.ok) throw new Error(`Native outbound source unavailable (${response.status})`);
-      filename = basename(new URL(mediaUrl).pathname) || "attachment";
-      // Servers often label audio such as .opus generically; fall back to the name, as for local files.
-      const declared = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-      mime = declared && declared !== "application/octet-stream" ? declared : mediaTypeForName(filename);
-      try {
-        selectedKind = outboundMediaKind(mime, audioAsVoice, options);
-        onKindResolved?.(selectedKind);
-      } catch (error) {
-        await response.body?.cancel();
-        throw error;
-      }
-      const max = outboundSourceLimit(account, selectedKind);
-      const length = response.headers.get("content-length");
-      if (length && (!/^\d+$/.test(length) || Number(length) > max)) {
-        await response.body?.cancel();
-        throw new Error("Native outbound source exceeds configured size");
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("Native outbound source has no bytes");
-      let path: string;
-      let file: Awaited<ReturnType<typeof open>> | undefined;
-      let size = 0;
-      try {
-        temporary = await mkdtemp(join(tmpdir(), "wechat-outbound-"));
-        path = join(temporary, "source");
-        file = await open(path, "wx", 0o600);
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > max) throw new Error("Native outbound source exceeds configured size");
-          await file.writeFile(value);
+      const url = new URL(mediaUrl);
+      filename = basename(url.pathname) || "attachment";
+      ({ blob, mime, selectedKind } = await withPublicAttachment(url, AbortSignal.timeout(60 * 60000), async (response) => {
+        // Servers often label audio such as .opus generically; fall back to the name, as for local files.
+        const declared = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+        const mime = declared && declared !== "application/octet-stream" ? declared : mediaTypeForName(filename);
+        let selectedKind: MediaSendRequest["kind"];
+        try {
+          selectedKind = outboundMediaKind(mime, audioAsVoice, options);
+          onKindResolved?.(selectedKind);
+        } catch (error) {
+          await response.body?.cancel();
+          throw error;
         }
-        if (!size || (length && size !== Number(length))) throw new Error("Native outbound source length mismatch");
-      } finally {
-        await reader.cancel().catch(() => {});
-        reader.releaseLock();
-        await file?.close();
-      }
-      blob = await openAsBlob(path, { type: mime });
+        const max = outboundSourceLimit(account, selectedKind);
+        const length = response.headers.get("content-length");
+        if (length && (!/^\d+$/.test(length) || Number(length) > max)) {
+          await response.body?.cancel();
+          throw new Error("Native outbound source exceeds configured size");
+        }
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error("Native outbound source has no bytes");
+        let path: string;
+        let file: Awaited<ReturnType<typeof open>> | undefined;
+        let size = 0;
+        try {
+          temporary = await mkdtemp(join(tmpdir(), "wechat-outbound-"));
+          path = join(temporary, "source");
+          file = await open(path, "wx", 0o600);
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > max) throw new Error("Native outbound source exceeds configured size");
+            await file.writeFile(value);
+          }
+          if (!size || (length && size !== Number(length))) throw new Error("Native outbound source length mismatch");
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+          await file?.close();
+        }
+        return { blob: await openAsBlob(path, { type: mime }), mime, selectedKind };
+      }));
     } else if (mediaAccess?.readFile) {
       ({ filename, mime, kind: selectedKind } = local);
       // This host-bound reader owns the SSH/node path and its authorization.

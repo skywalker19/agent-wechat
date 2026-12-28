@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { connect as netConnect } from "node:net";
-import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { mkdir, mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const launcher = fileURLToPath(new URL("../scripts/connect.mjs", import.meta.url));
 
 function rawUpgrade(port, path, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
@@ -40,7 +43,8 @@ function rawUpgrade(port, path, extraHeaders = {}) {
   });
 }
 
-test("two private preview hubs keep credentials separate and remain selectable when one is offline", { timeout: 25000 }, async (t) => {
+test("two private preview hubs keep credentials separate and remain selectable when one is offline", { timeout: 65000 }, async (t) => {
+  const remote = new URL("https://native-preview.example");
   const directory = await mkdtemp(join(tmpdir(), "preview-hubs-"));
   const requests = [];
   const upgrades = [];
@@ -129,8 +133,8 @@ test("two private preview hubs keep credentials separate and remain selectable w
   await new Promise((resolve) => reservation.listen(0, "127.0.0.1", resolve));
   const port = reservation.address().port;
   await new Promise((resolve) => reservation.close(resolve));
-  child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/connect.mjs", import.meta.url)), "--connections-file", config, "--state-dir", directory], {
-    env: { PATH: process.env.PATH, HOME: directory, CLIENT_UI_PORT: String(port), CLIENT_UI_ORIGIN: "" },
+  child = spawn(process.execPath, [launcher, "--connections-file", config, "--state-dir", directory], {
+    env: { PATH: process.env.PATH, HOME: directory, CLIENT_UI_PORT: String(port), CLIENT_UI_ORIGIN: remote.origin },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "",
@@ -139,41 +143,69 @@ test("two private preview hubs keep credentials separate and remain selectable w
     diagnostics += chunk;
   });
   const ready = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(Error(`Preview startup failed: ${diagnostics.slice(-1000)}`)), 15000);
+    const timeout = setTimeout(() => reject(Error(`Preview startup failed: ${diagnostics.slice(-1000)}`)), 55000);
     child.once("exit", () => {
       clearTimeout(timeout);
       reject(Error(`Preview exited: ${diagnostics.slice(-1000)}`));
     });
     child.stdout.on("data", (chunk) => {
       output += chunk;
-      const match = output.match(/(http:\/\/127\.0\.0\.1:\d+)\/#dev=([a-f0-9]{64})/);
+      const match = output.match(/https:\/\/native-preview\.example\/#dev=([a-f0-9]{64})/);
       if (match) {
         clearTimeout(timeout);
-        resolve({ origin: match[1], key: match[2] });
+        resolve({ origin: `http://127.0.0.1:${port}`, key: match[1] });
       }
     });
   });
+  // Model an HTTPS proxy forwarding its Host header to the loopback listener.
+  const fetchPreview = async (url, options) => {
+    const response = await new Promise((resolve, reject) => {
+      const req = request(url, { method: options?.method, headers: { ...options?.headers, Host: remote.host } }, resolve);
+      req.once("error", reject);
+      req.end(options?.body);
+    });
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    return new Response(options?.method === "HEAD" ? null : Buffer.concat(chunks), { status: response.statusCode, headers: response.headers });
+  };
+  const upgrade = (path, headers) => rawUpgrade(port, path, { Host: remote.host, ...headers });
   const headers = { Authorization: `Bearer ${ready.key}` };
-  assert.equal((await fetch(`${ready.origin}/__dev/connections`)).status, 403);
-  const hubs = await (await fetch(`${ready.origin}/__dev/connections`, { headers })).json();
+  assert.equal((await fetch(ready.origin)).status, 403);
+  const html = await (await fetchPreview(ready.origin)).text();
+  const script = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+  assert.ok(script, "preview uses the built UI");
+  assert.equal((await fetchPreview(ready.origin + script)).status, 200);
+  for (const name of ["src/main.tsx", "ui-connect-secret", "connections.json", "one.key", "two.key"]) {
+    for (const auth of [undefined, headers]) {
+      assert.equal((await fetchPreview(`${ready.origin}/${name}`, { headers: auth })).status, 404);
+    }
+  }
+  assert.equal((await fetchPreview(ready.origin, { headers: { Origin: "https://untrusted.example" } })).status, 403);
+  assert.equal((await fetchPreview(`${ready.origin}/__dev/connections`)).status, 403);
+  const hubs = await (await fetchPreview(`${ready.origin}/__dev/connections`, { headers })).json();
   assert.deepEqual(
     hubs,
     targets.map(({ id, name, endpoint }) => ({ id, name, endpoint })),
   );
   assert.ok(!JSON.stringify(hubs).includes("token"));
   for (const id of ["one", "two"]) {
-    const session = await fetch(`${ready.origin}/__dev/session?hub=${id}`, { headers });
+    const session = await fetchPreview(`${ready.origin}/__dev/session?hub=${id}`, { headers });
+    assert.match(session.headers.get("set-cookie"), /; Secure/);
     const data = await session.json();
     assert.equal(data.endpoint, `https://${id}.example`);
     assert.equal(data.proxyPath, `/__hubs/${id}`);
     const prefix = `${ready.origin}${data.proxyPath}`;
-    assert.equal((await (await fetch(`${prefix}/v1/status`, { headers })).json()).serverId, id);
+    assert.equal((await (await fetchPreview(`${prefix}/v1/status`, { headers })).json()).serverId, id);
     const sent = await (
-      await fetch(`${prefix}/v1/accounts/a/sends`, { method: "POST", headers: { ...headers, "Idempotency-Key": "stable-key" }, body: '{"text":"fixture"}' })
+      await fetchPreview(`${prefix}/v1/accounts/a/sends`, {
+        method: "POST",
+        headers: { ...headers, "Idempotency-Key": "stable-key" },
+        body: '{"text":"fixture"}',
+      })
     ).json();
     assert.deepEqual(sent, { id, body: { text: "fixture" } });
-    assert.equal((await fetch(`${prefix}/v1/accounts/a/events/stream`, { headers })).headers.get("content-type"), "text/event-stream");
-    assert.equal((await fetch(`${prefix}/v1/accounts/a/media/m/content`, { headers: { ...headers, Range: "bytes=0-3" } })).status, 206);
+    assert.equal((await fetchPreview(`${prefix}/v1/accounts/a/events/stream`, { headers })).headers.get("content-type"), "text/event-stream");
+    assert.equal((await fetchPreview(`${prefix}/v1/accounts/a/media/m/content`, { headers: { ...headers, Range: "bytes=0-3" } })).status, 206);
     const before = requests.length;
     for (const [path, options] of [
       ["/v1/tokens", { headers }],
@@ -181,22 +213,22 @@ test("two private preview hubs keep credentials separate and remain selectable w
       ["/v1/status", { headers: { ...headers, Origin: "https://untrusted.example" } }],
       ["/v1/status", {}],
     ]) {
-      assert.ok([401, 403].includes((await fetch(prefix + path, options)).status));
+      assert.ok([401, 403].includes((await fetchPreview(prefix + path, options)).status));
     }
     assert.equal(requests.length, before);
   }
-  assert.equal((await fetch(`${ready.origin}/__hubs/unknown/v1/status`, { headers })).status, 404);
+  assert.equal((await fetchPreview(`${ready.origin}/__hubs/unknown/v1/status`, { headers })).status, 404);
   assert.ok(requests.filter((item) => item.key).every((item) => item.key === "stable-key"));
 
   // WebSocket upgrades allow only ticket-authenticated calls sockets from the preview origin.
   const ticket = "a".repeat(64);
-  const okControl = await rawUpgrade(port, `/__hubs/one/v1/accounts/a/calls/socket?ticket=${ticket}`, {
-    Origin: ready.origin,
+  const okControl = await upgrade(`/__hubs/one/v1/accounts/a/calls/socket?ticket=${ticket}`, {
+    Origin: remote.origin,
     Cookie: "agentwechat-connect=secret-cookie",
   });
   assert.equal(okControl.status, 101);
-  const okMedia = await rawUpgrade(port, `/__hubs/two/v1/accounts/a/calls/call-1/media?ticket=${ticket}`, {
-    Origin: ready.origin,
+  const okMedia = await upgrade(`/__hubs/two/v1/accounts/a/calls/call-1/media?ticket=${ticket}`, {
+    Origin: remote.origin,
   });
   assert.equal(okMedia.status, 101);
   assert.equal(upgrades.length, 2);
@@ -210,34 +242,34 @@ test("two private preview hubs keep credentials separate and remain selectable w
 
   const beforeBlocked = upgrades.length;
   for (const [badPath, badHeaders, expectedStatus] of [
-    [`/__hubs/one/v1/accounts/a/calls/socket`, { Origin: ready.origin }, 403],
-    [`/__hubs/one/v1/accounts/a/calls/socket?ticket=short`, { Origin: ready.origin }, 403],
+    [`/__hubs/one/v1/accounts/a/calls/socket`, { Origin: remote.origin }, 403],
+    [`/__hubs/one/v1/accounts/a/calls/socket?ticket=short`, { Origin: remote.origin }, 403],
     [`/__hubs/one/v1/accounts/a/calls/socket?ticket=${ticket}`, {}, 403],
     [`/__hubs/one/v1/accounts/a/calls/socket?ticket=${ticket}`, { Origin: "" }, 403],
     [`/__hubs/one/v1/accounts/a/calls/socket?ticket=${ticket}`, { Origin: "https://untrusted.example" }, 403],
-    [`/__hubs/one/v1/accounts/../a/calls/socket?ticket=${ticket}`, { Origin: ready.origin }, 403],
-    [`/__hubs/one/v1/accounts//calls/socket?ticket=${ticket}`, { Origin: ready.origin }, 403],
-    [`/__hubs/one/v1/status?ticket=${ticket}`, { Origin: ready.origin }, 403],
-    [`/__hubs/unknown/v1/accounts/a/calls/socket?ticket=${ticket}`, { Origin: ready.origin }, 404],
+    [`/__hubs/one/v1/accounts/../a/calls/socket?ticket=${ticket}`, { Origin: remote.origin }, 403],
+    [`/__hubs/one/v1/accounts//calls/socket?ticket=${ticket}`, { Origin: remote.origin }, 403],
+    [`/__hubs/one/v1/status?ticket=${ticket}`, { Origin: remote.origin }, 403],
+    [`/__hubs/unknown/v1/accounts/a/calls/socket?ticket=${ticket}`, { Origin: remote.origin }, 404],
   ]) {
-    const res = await rawUpgrade(port, badPath, badHeaders);
+    const res = await upgrade(badPath, badHeaders);
     assert.equal(res.status, expectedStatus, `expected ${expectedStatus} for ${badPath}`);
   }
   assert.equal(upgrades.length, beforeBlocked);
 
   // Ticket-authenticated media and Moments content GET/HEAD requests pass through without Authorization, stripping cookies/origin.
   const mediaTicket = "b".repeat(64);
-  const ticketMedia = await fetch(`${ready.origin}/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, {
-    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: ready.origin },
+  const ticketMedia = await fetchPreview(`${ready.origin}/__hubs/one/v1/accounts/a/media/asset_1/content?ticket=${mediaTicket}`, {
+    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: remote.origin },
   });
   assert.equal(ticketMedia.status, 206);
-  const ticketMoment = await fetch(`${ready.origin}/__hubs/two/v1/accounts/a/moments/12345/media/0/content?ticket=${mediaTicket}&download=1`, {
+  const ticketMoment = await fetchPreview(`${ready.origin}/__hubs/two/v1/accounts/a/moments/12345/media/0/content?ticket=${mediaTicket}&download=1`, {
     method: "HEAD",
     headers: { Cookie: "agentwechat-connect=secret-cookie" },
   });
   assert.equal(ticketMoment.status, 200);
-  const ticketFavChannels = await fetch(`${ready.origin}/__hubs/two/v1/accounts/a/favorites/16/channels/content?variant=full&ticket=${mediaTicket}`, {
-    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: ready.origin },
+  const ticketFavChannels = await fetchPreview(`${ready.origin}/__hubs/two/v1/accounts/a/favorites/16/channels/content?variant=full&ticket=${mediaTicket}`, {
+    headers: { Range: "bytes=0-3", Cookie: "agentwechat-connect=secret-cookie", Origin: remote.origin },
   });
   assert.equal(ticketFavChannels.status, 206);
   const beforeBlockedMedia = requests.length;
@@ -252,13 +284,52 @@ test("two private preview hubs keep credentials separate and remain selectable w
     [`/__hubs/one/v1/accounts/a/threads?ticket=${mediaTicket}`, {}],
     [`/__hubs/one/v1/accounts/../a/media/asset_1/content?ticket=${mediaTicket}`, {}],
   ]) {
-    const res = await fetch(`${ready.origin}${badPath}`, options);
+    const res = await fetchPreview(`${ready.origin}${badPath}`, options);
     assert.equal(res.status, 401, `expected 401 for ${badPath}`);
   }
   assert.equal(requests.length, beforeBlockedMedia);
 
   servers[1].closeAllConnections();
   await new Promise((resolve) => servers[1].close(resolve));
-  assert.equal((await fetch(`${ready.origin}/__hubs/two/v1/status`, { headers })).status, 500);
-  assert.equal((await (await fetch(`${ready.origin}/__hubs/one/v1/status`, { headers })).json()).serverId, "one");
+  assert.equal((await fetchPreview(`${ready.origin}/__hubs/two/v1/status`, { headers })).status, 500);
+  assert.equal((await (await fetchPreview(`${ready.origin}/__hubs/one/v1/status`, { headers })).json()).serverId, "one");
+});
+
+test("the native launcher requires private paths outside the workspace", { timeout: 55000 }, async (t) => {
+  const localWork = fileURLToPath(new URL("../../../work/", import.meta.url));
+  await mkdir(localWork, { recursive: true });
+  const inside = await mkdtemp(join(localWork, "preview-fixture-"));
+  const outside = await mkdtemp(join(tmpdir(), "preview-fixture-"));
+  t.after(async () => {
+    await Promise.all([inside, outside].map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+  const connection = {
+    id: "one",
+    name: "Synthetic hub",
+    server: "http://127.0.0.1:1",
+    tokenFile: join(outside, "bearer"),
+  };
+  await writeFile(connection.tokenFile, "synthetic-preview-fixture", { mode: 0o600 });
+  const outsideConfig = join(outside, "connections.json");
+  const insideConfig = join(inside, "connections.json");
+  for (const config of [insideConfig, outsideConfig]) {
+    await writeFile(config, JSON.stringify([connection]), { mode: 0o600 });
+  }
+  const start = promisify(execFile);
+  const rejected = async (config, state) => {
+    await assert.rejects(
+      start(process.execPath, [launcher, "--connections-file", config, "--state-dir", state], { timeout: 12000 }),
+      /Keep preview credentials and state outside the repository/,
+    );
+  };
+  await rejected(insideConfig, outside);
+  await rejected(outsideConfig, join(inside, "missing-state"));
+
+  const alias = join(outside, "workspace");
+  await symlink(inside, alias, "junction");
+  await rejected(outsideConfig, join(alias, "missing-state"));
+  const insideToken = join(inside, "hub-token");
+  await writeFile(insideToken, "synthetic-preview-fixture", { mode: 0o600 });
+  await writeFile(outsideConfig, JSON.stringify([{ ...connection, tokenFile: join(alias, "hub-token") }]));
+  await rejected(outsideConfig, outside);
 });

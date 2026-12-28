@@ -17,7 +17,7 @@ const backend = createServer((req, res) => {
     res.statusCode = 401;
     return res.end("{}");
   }
-  if (req.url === "/v1/status") return res.end(JSON.stringify({ version: { backend: "native" } }));
+  if (req.url === "/v1/status") return res.end(JSON.stringify({ serverId: "synthetic-hub", version: { backend: "native" } }));
   if (req.url === "/v1/accounts") return res.end(JSON.stringify({ items: [{ id: "test-account" }] }));
   return res.end(JSON.stringify({ ok: true }));
 });
@@ -55,7 +55,7 @@ try {
     diagnostics = "";
   child.stderr.on("data", (part) => (diagnostics = (diagnostics + part).slice(-2000)));
   const ready = await new Promise((done, reject) => {
-    const timeout = setTimeout(() => reject(Error(`Launcher startup timed out: ${diagnostics}`)), 15000);
+    const timeout = setTimeout(() => reject(Error(`Launcher startup timed out: ${diagnostics}`)), 55000);
     child.once("exit", () => {
       clearTimeout(timeout);
       reject(Error(`Launcher exited: ${diagnostics}`));
@@ -71,6 +71,23 @@ try {
   });
   const headers = { Authorization: `Bearer ${ready.key}` };
   const session = ready.origin + "/__dev/session";
+  if (process.argv.includes("--browser")) {
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.route("**/*", (route) => (new URL(route.request().url()).origin === ready.origin ? route.continue() : route.abort()));
+      const verifyBootstrap = async (navigate) => {
+        const successfulGet = (url) => page.waitForResponse((reply) => reply.url() === url && reply.request().method() === "GET" && reply.ok());
+        await Promise.all([successfulGet(session), successfulGet(`${ready.origin}/v1/accounts`), navigate()]);
+        assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).has("dev"), false);
+      };
+      await verifyBootstrap(() => page.goto(`${ready.origin}/#dev=${ready.key}`));
+      await verifyBootstrap(() => page.reload());
+    } finally {
+      await browser.close();
+    }
+  }
   assert.equal((await fetch(session)).status, 403);
   assert.equal(
     (

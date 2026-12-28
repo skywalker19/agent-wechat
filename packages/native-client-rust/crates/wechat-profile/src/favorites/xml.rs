@@ -71,11 +71,10 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
                 if name == "source" && stack.len() == 1 {
                     // The official client writes the source ID as an
                     // attribute of `<source>`.
-                    for attribute in element.attributes() {
-                        let attribute = attribute.map_err(bad)?;
+                    for attribute in crate::xml_attributes::attributes(element) {
+                        let attribute = attribute?;
                         if attribute.key.as_ref() == b"sourceid" {
-                            let raw = std::str::from_utf8(&attribute.value).map_err(bad)?;
-                            let value = quick_xml::escape::unescape(raw).map_err(bad)?;
+                            let value = crate::xml_attributes::unescape(&attribute)?;
                             source_id_attribute = Some(value.into_owned());
                         }
                     }
@@ -87,7 +86,7 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
                 }
             }
             Event::Text(e) => {
-                let raw = e.xml_content().map_err(bad)?;
+                let raw = e.xml11_content().map_err(bad)?;
                 text.push_str(&quick_xml::escape::unescape(&raw).map_err(bad)?);
             }
             Event::CData(e) => text.push_str(&e.decode().map_err(bad)?),

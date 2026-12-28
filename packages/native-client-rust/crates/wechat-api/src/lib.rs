@@ -794,19 +794,6 @@ fn idempotency_key(headers: &HeaderMap) -> ApiResult<&str> {
     }
     Ok(key)
 }
-async fn send_status(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "send")?;
-    let value = match app.core.store.send(&a, &id) {
-        Ok(send) => serde_json::to_value(send),
-        Err(_) => serde_json::to_value(app.core.media(&a).job(&id)?),
-    };
-    Ok(Json(value.map_err(anyhow::Error::from)?))
-}
-
 /// Options for reading the event log or stream.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -976,7 +963,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
             get(contacts::card_avatar),
         )
         .api_route("/v1/accounts/{a}/sends", post(send_route::send))
-        .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
         .api_route("/v1/accounts/{a}/events", get(events))
         .api_route("/v1/accounts/{a}/events/stream", get(stream))
         .api_route("/v1/accounts/{a}/consumers/{consumer}/ack", post(ack))

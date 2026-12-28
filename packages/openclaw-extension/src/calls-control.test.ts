@@ -199,7 +199,8 @@ test("invitees are the group's members among the listed contacts, without rooms 
   );
 });
 
-test("a Google Live owner conference hangs up and invites through its own tools until owner authority is revoked", { timeout: 20000 }, async () => {
+// This fixture loads the host's full realtime voice SDK before using a simulated call.
+test("a Google Live owner conference hangs up and invites through its own tools until owner authority is revoked", { timeout: 120000 }, async () => {
   const path: string = "openclaw/plugin-sdk/realtime-voice";
   const sdk = await import(path);
   const voice = {
