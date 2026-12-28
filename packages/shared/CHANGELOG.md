@@ -1,5 +1,11 @@
 # @agent-wechat/shared
 
+## 3.15.1
+
+### Patch Changes
+
+- [`6a16e0b`](https://github.com/thisnick/agent-wechat/commit/6a16e0b9ff92489f0222f771e6e348bc70a48f9d) Thanks [@skywalker19](https://github.com/skywalker19)! - Keep native browser preview credentials and state outside the repository and serve compiled UI assets. Restrict OpenClaw attachment downloads to public HTTP(S) destinations and restrict the daemon's send routes to send operations. Update Vite, ws, Tokio and quick-xml and bound attribute parsing in media metadata.
+
 ## 3.15.0
 
 ### Minor Changes
